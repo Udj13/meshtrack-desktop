@@ -201,9 +201,14 @@ class Settings:
 
     def get_map_path(self, map_id: str) -> str | None:
         """Путь к MBTiles по id карты."""
+        record = self.get_map(map_id)
+        return record.get("path") if record else None
+
+    def get_map(self, map_id: str) -> dict | None:
+        """Запись карты из конфига по id (копия) или None."""
         for m in self._config.get("maps", []):
             if m.get("id") == map_id:
-                return m.get("path")
+                return dict(m)
         return None
 
     def add_map(
@@ -218,6 +223,7 @@ class Settings:
         zmin: int | None = None,
         zmax: int | None = None,
         tile_source: str | None = None,
+        **extra_fields,
     ) -> None:
         """Добавляет или обновляет карту. Дополнительные поля сохраняются, если заданы."""
         extra = {}
@@ -235,6 +241,7 @@ class Settings:
             extra["zmax"] = zmax
         if tile_source is not None:
             extra["tile_source"] = tile_source
+        extra.update({k: v for k, v in extra_fields.items() if v is not None})
         maps = self._config.get("maps", [])
         for m in maps:
             if m.get("id") == map_id:

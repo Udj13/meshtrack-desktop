@@ -181,6 +181,27 @@ def test_add_map_with_tile_source(tmp_path: Path):
     assert m["tile_source"] == "esri_topo"
 
 
+def test_add_map_import_extra_fields_roundtrip(tmp_path: Path):
+    path = tmp_path / "config.json"
+    cfg = Settings(path)
+    cfg.add_map(
+        "sas",
+        "SAS",
+        "/tmp/sas.mbtiles",
+        attribution="© SAS",
+        format="jpg",
+        external=True,
+        imported=True,
+    )
+    cfg.save()
+    cfg2 = Settings(path)
+    m = cfg2.get_map("sas")
+    assert m["attribution"] == "© SAS"
+    assert m["format"] == "jpg"
+    assert m["external"] is True
+    assert m["imported"] is True
+
+
 def test_add_map_updates_extra_fields(tmp_path: Path):
     cfg = Settings(tmp_path / "config.json")
     cfg.add_map("m", "M", "/m.mbtiles", south=54.0, zmin=9)

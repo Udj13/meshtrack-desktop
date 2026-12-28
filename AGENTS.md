@@ -26,7 +26,7 @@ LoRa-приёмник (USB-UART)
   → parser.parse_packet(line) (meshtrack/parser.py): JSON-строка → dict
   → app.py: запись в Repository (SQLite) + Derivation (GS/курс/варио)
   → Webbridge (QWebChannel) → Leaflet в QtWebEngine (assets/web/)
-  └ тайлы: map://{map_id}/{z}/{x}/{y}.png → mapscheme.py → MapStore (MBTiles)
+  └ тайлы: map://{map_id}/{z}/{x}/{y}.png (PNG/JPEG/WebP) → mapscheme.py → MapStore (MBTiles)
 ```
 
 ### Формат пакета (важно!)
@@ -69,8 +69,9 @@ LoRa-приёмник (USB-UART)
 | `meshtrack/derivation.py` | Производные метрики: GS (EMA), курс (bearing), варио, тренд. Чистые функции. |
 | `meshtrack/webbridge.py` | QObject-мост Python↔JS (`pushPosition`, `setTrack`, ...). |
 | `assets/web/` | Фронт карты: `index.html`, `app.js`, Leaflet локально. |
-| `meshtrack/mapstore.py`, `mapscheme.py` | MBTiles-хранилище и доставка тайлов по `map://`; не-PNG тайлы (html-ошибки сервера) считаются «битыми» и не отдаются в рендер. |
-| `meshtrack/downloader.py`, `map_manager.py`, `map_dialog.py`, `regions.py`, `first_run_wizard.py` | Скачивание тайлов (отбрасывает HTTP 200 с не-PNG телом и пережидает), управление картами, встроенные регионы, мастер первого запуска. |
+| `meshtrack/mapstore.py`, `mapscheme.py` | MBTiles-хранилище и доставка тайлов по `map://`; PNG/JPEG/WebP по сигнатуре, терпимое чтение (metadata/TileMill/bbox), не-картинки (html-ошибки) считаются «битыми». |
+| `meshtrack/map_import.py`, `map_import_ui.py` | Импорт предзагруженных карт: MBTiles (копия/по месту) и папка `{z}/{x}/{y}` → MBTiles; инспекция, прогресс, отмена, UI-диалог. |
+| `meshtrack/downloader.py`, `map_manager.py`, `map_dialog.py`, `regions.py`, `first_run_wizard.py` | Скачивание тайлов (отбрасывает HTTP 200 с не-картинкой и пережидает), управление картами, встроенные регионы, мастер первого запуска (скачать / импортировать / без карты). |
 | `meshtrack/demo.py` | Демо-режим (`--demo` / `MESHTRACK_DEMO=1`): `DemoWorker`, `format_json()`, заполнение истории, имена трекеров (`TRACKER_NAMES`). Моковые треки — замкнутые маршруты с высотой (`TRACKS`: перегоны + термики). |
 | `meshtrack/publisher.py` | Traccar: очередь + retry; при `enable=False` — no-op. |
 | `meshtrack/exporter.py`, `settings.py`, `logutil.py`, `licenses.py`, `licenses_dialog.py` | Экспорт GPX/CSV, `config.json`, логирование, лицензии. |

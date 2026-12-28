@@ -13,7 +13,7 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .mapstore import MapStore
+from .mapstore import MapStore, normalize_tile_ext
 from .regions import PREBUILT_REGIONS
 from .settings import Settings
 
@@ -57,6 +57,8 @@ class MapEntry:
     bbox: tuple[float, float, float, float] | None = None
     tile_count_expected: int | None = None
     complete: bool = False
+    format: str | None = None
+    attribution: str | None = None
     extra: dict = field(default_factory=dict)
 
     def __repr__(self) -> str:
@@ -80,7 +82,7 @@ def _parse_bbox(s: str | None) -> tuple[float, float, float, float] | None:
 def _read_metadata(path: Path) -> dict | None:
     """Читает метаданные MBTiles. Возвращает dict или None при ошибке."""
     try:
-        store = MapStore(path)
+        store = MapStore(path, read_only=True)
         if store._invalid:
             return None
         meta = store.verify()
@@ -89,11 +91,23 @@ def _read_metadata(path: Path) -> dict | None:
         m = meta["metadata"]
         zmin, zmax = store.get_minmax_zoom()
         bbox = _parse_bbox(m.get("bbox"))
+        if bbox is None:
+            bbox = store.get_bbox_from_tiles()
         expected = m.get("tile_count_expected")
         try:
             expected_int = int(expected) if expected is not None else None
         except ValueError:
             expected_int = None
+        fmt = normalize_tile_ext(m.get("format"))
+        if fmt is None:
+            formats = meta.get("formats") or {}
+            best, best_n = None, 0
+            for ext in ("png", "jpg", "webp"):
+                n = int(formats.get(ext, 0))
+                if n > best_n:
+                    best, best_n = ext, n
+            fmt = best
+        attribution = m.get("attribution") or None
         return {
             "tile_count": meta["tile_count"],
             "zmin": zmin,
@@ -101,6 +115,8 @@ def _read_metadata(path: Path) -> dict | None:
             "bbox": bbox,
             "tile_count_expected": expected_int,
             "complete": m.get("complete") == "1",
+            "format": fmt,
+            "attribution": attribution,
         }
     except Exception:
         logger.exception("Не удалось прочитать метаданные %s", path)
@@ -213,7 +229,10 @@ def _entry_from_config_or_disk(
             extra=extra,
         )
 
-    if meta["complete"]:
+    # Импортированные карты без complete в метаданных считаются готовыми.
+    imported = bool((extra or {}).get("imported") or (extra or {}).get("external"))
+    complete = bool(meta["complete"] or imported)
+    if complete:
         status = DOWNLOADED
     else:
         status = PARTIAL
@@ -234,7 +253,9 @@ def _entry_from_config_or_disk(
         zmax=meta["zmax"],
         bbox=meta["bbox"],
         tile_count_expected=meta["tile_count_expected"],
-        complete=meta["complete"],
+        complete=complete,
+        format=meta.get("format") or (extra or {}).get("format"),
+        attribution=meta.get("attribution") or (extra or {}).get("attribution"),
         extra=extra,
     )
 
@@ -367,8 +388,10 @@ def delete_map(settings: Settings, map_id: str) -> str | None:
         new_active = _first_other_existing_map_id(settings, map_id)
         settings.active_map_id = new_active
 
+    record = settings.get_map(map_id) or {}
     path = settings.get_map_path(map_id)
-    if path:
+    # Карта, подключённая по месту (external), не удаляет файл пользователя.
+    if path and not record.get("external"):
         delete_map_file(path)
 
     settings.remove_map(map_id)

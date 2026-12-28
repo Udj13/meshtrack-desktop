@@ -78,6 +78,29 @@ class WebBridge(QObject):
         return active
 
     @Slot(result=str)
+    def getActiveMapAttribution(self) -> str:
+        """Строка атрибуции активной карты (из конфига или метаданных MBTiles)."""
+        if self._settings is None:
+            return ""
+        map_id = self._settings.active_map_id or self._settings.default_map_id()
+        if not map_id:
+            return ""
+        record = self._settings.get_map(map_id) or {}
+        attr = record.get("attribution")
+        if attr:
+            return str(attr)
+        path = self._settings.get_map_path(map_id)
+        if not path:
+            return ""
+        try:
+            from .mapstore import MapStore
+
+            store = MapStore(path, read_only=True)
+            return store.get_metadata("attribution") or ""
+        except Exception:
+            return ""
+
+    @Slot(result=str)
     def getRestoredPositions(self) -> str:
         """Возвращает восстановленные из истории позиции трекеров (JSON).
 
@@ -126,7 +149,7 @@ class WebBridge(QObject):
         try:
             from .mapstore import MapStore
 
-            store = MapStore(path)
+            store = MapStore(path, read_only=True)
             return store.get_minmax_zoom()
         except Exception:
             return 9, 15

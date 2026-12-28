@@ -84,9 +84,11 @@ JSON-строки приёмника, табличный legacy-формат н�
 | `meshtrack/serial_worker.py` | QThread: открытие порта, построчное чтение, `position(dict)` для позиций и `telemetry(dict)` для пакетов без координат. |
 | `meshtrack/derivation.py` | По истории точек считает GS (geometry-ema), курс (bearing), варио (Δalt/Δt). |
 | `meshtrack/repository.py` | SQLite: `positions`, `trackers`; append; запросы по фильтрам. |
-| `meshtrack/mapstore.py` | Работа с MBTiles: создание, вставка тайлов, чтение, verify; «битые» тайлы (не растр PNG/JPEG — html-ошибки сервера) считаются отсутствующими и обнаруживаются verify. |
+| `meshtrack/mapstore.py` | Работа с MBTiles: создание, вставка тайлов, чтение, verify; форматы PNG/JPEG/WebP по сигнатуре; терпимое чтение (metadata необязательна, схема TileMill `map`+`images`, `scheme=xyz`, вычисление bbox/зумов по тайлам, `read_only`); «битые» тайлы (не растр — html-ошибки сервера) считаются отсутствующими и обнаруживаются verify. |
 | `meshtrack/downloader.py` | Скачивание тайлов по bbox/zooms с rate-limit, resume, прогрессом, браузерным User-Agent; отбрасывает ответы HTTP 200 с не-растровым телом (html-страницы ошибок/rate-limit), fast-fail по 4xx; предохранитель переключает на резервный источник после `primary_fail_threshold` неудач основного. |
 | `meshtrack/mapsources.py` | Реестр источников тайлов (OpenTopoMap + резерв, Esri World Topo, OSM): шаблоны URL, формат png/jpeg, `get_source()`/`default_source_id()`. |
+| `meshtrack/map_import.py` | Чистый импорт предзагруженных карт: инспекция MBTiles/папки `{z}/{x}/{y}`, копирование (в т.ч. через SQLite backup при WAL) или подключение по месту (`external`), упаковка папки тайлов в MBTiles, уникальный ASCII `map_id`. |
+| `meshtrack/map_import_ui.py` | Qt-UI импорта: выбор файла/папки, подтверждение (имя, параметры, «оставить файл на месте»), фоновый поток с прогрессом и отменой. |
 | `meshtrack/regions.py` | Встроенные регионы (bbox по аэродромам и городам), пользовательские bbox. |
 | `meshtrack/webbridge.py` | QObject-мост Python↔JS (QWebChannel): positions, tracks, config. |
 | `meshtrack/publisher.py` | TraccarPublisher: очередь + retry; при `enable=False` — no-op (см. §11). |
@@ -95,8 +97,8 @@ JSON-строки приёмника, табличный legacy-формат н�
 | `meshtrack/logutil.py` | Настройка логирования: файл в `app_data_dir` + `QtLogHandler` для UI. |
 | `meshtrack/settings.py` | `config.json`: traccar_on, слои, palette, retention, serial prefs, language. |
 | `meshtrack/i18n.py` | Локализация без gettext/QTranslator: `tr()`/`pl()` по JSON-каталогам `i18n_data/catalog_{ru,en}.json`; сообщение-ключ = русская строка. |
-| `meshtrack/map_manager.py` | Headless-логика карт (без Qt): сканирование, статусы, удаление файлов. |
-| `meshtrack/map_dialog.py` | Диалог «Управление картами»: список, статусы, действия (докачка, удаление, подключение). Удаление останавливает активную докачку этой карты и предупреждает, если файл занят (Windows). |
+| `meshtrack/map_manager.py` | Headless-логика карт (без Qt): сканирование, статусы, формат/атрибуция, удаление файлов (внешние карты не удаляются с диска). |
+| `meshtrack/map_dialog.py` | Диалог «Управление картами»: список, статусы, действия (докачка, удаление, подключение, импорт MBTiles/папки тайлов). Удаление останавливает активную докачку этой карты и предупреждает, если файл занят (Windows). |
 | `meshtrack/demo.py` | Демо-режим (`--demo` / `MESHTRACK_DEMO=1`): `DemoWorker` с моковыми позициями и заполнение истории; моковые треки — реалистичные замкнутые маршруты (`TRACKS`: перегоны + короткие термики, меняющаяся высота); человекочитаемые имена трекеров (`TRACKER_NAMES`: АСК-21, Дискус, Бланик, Параплан); отдельная БД, по умолчанию выключен. |
 | `tools/fake_serial.py` | Генератор сценариев для тестов (см. §10). |
 | `tools/download_region.py` | CLI скачивания области → MBTiles. |
@@ -300,24 +302,47 @@ MeshTrack desktop/
   ограничения»).
 - **Формат хранения:** MBTiles (SQLite): `metadata(name)`, `tiles(zoom_level,
   tile_column, tile_row, tile_data)`; один файл = одна область.
-  Метаданные карты: `name`, `format` (`png`|`jpeg`), `version`, `minzoom`,
-  `maxzoom`, `tile_source`, `bbox` (`"south,north,west,east"`),
-  `tile_count_expected`
+  Метаданные карты: `name`, `format` (`png`|`jpeg`|`jpg`|`webp`), `version`,
+  `minzoom`, `maxzoom`, `tile_source`, `bbox` (`"south,north,west,east"`),
+  `attribution` (опционально), `tile_count_expected`
   (`estimate_tile_count` по bbox/зумам), `complete` (`"1"` — загрузка
   завершена без ошибок; отсутствие/`"0"` = частично скачана, можно докачать).
+  Поддерживаются тайлы **PNG, JPEG, WebP** (определяются по сигнатуре blob,
+  а не по расширению). Чтение терпимое: отсутствие `metadata`, схема
+  TileMill (`map`+`images`), `scheme=xyz`; недостающие bbox/зумы
+  вычисляются по таблице тайлов.
   При записи используется WAL-режим → рядом появляются sidecar-файлы
   `*.mbtiles-wal` / `*.mbtiles-shm`; при удалении карты удаляются все три.
 - **Доставка в Leaflet:** приложение регистрирует scheme `map`; URL
-  `map://{map_id}/{z}/{x}/{y}.png` → `MapSchemeHandler` (потомок
+  `map://{map_id}/{z}/{x}/{y}.png` (принимаются также `.jpg/.jpeg/.webp` и
+  без расширения) → `MapSchemeHandler` (потомок
   `QWebEngineUrlSchemeHandler`) читает BLOB из MBTiles; при отсутствии —
   1×1 прозрачный PNG-заглушка. Тайл, содержимое которого не является
-  растром PNG/JPEG (например, html-страница ошибки тайл-сервера, попавшая
-  в старую карту), в рендер не отдаётся — считается отсутствующим (серое
-  поле). Content-Type отдаётся по фактической сигнатуре тайла
-  (`mapstore.tile_content_type`): `image/png` или `image/jpeg`.
-- **Скачивание:** перв-запуск мастер (страница приветствия с выбором языка,
-  затем список предопределённых регионов или
-  произвольный bbox через мини-карту, выбор источника тайлов), потоковый
+  растром PNG/JPEG/WebP (например, html-страница ошибки тайл-сервера,
+  попавшая в старую карту), в рендер не отдаётся — считается отсутствующим
+  (серое поле). Content-Type отдаётся по фактической сигнатуре тайла
+  (`mapstore.tile_content_type`): `image/png`, `image/jpeg` или `image/webp`.
+- **Импорт заранее загруженных карт (без сети):** меню «Карта → Импортировать
+  карту…» и кнопка в «Управлении картами», а также вариант «У меня уже есть
+  карта (MBTiles)…» в мастере первого запуска (можно и «Продолжить без
+  карты»).
+  - MBTiles (SASPlanet / QGIS / Global Mapper и др.): по умолчанию копируется
+    в `maps/` под уникальным ASCII-id; копия дополняется метаданными
+    (`complete=1`, name, format, bbox, зум, attribution). Исходник не
+    меняется. Опция «Оставить файл на месте» подключает файл по месту
+    (`external`): он не копируется и не удаляется при удалении карты из
+    приложения.
+  - Папка тайлов `{z}/{x}/{y}.{png|jpg|jpeg|webp}` упаковывается в MBTiles
+    в `maps/` (исходная папка не меняется).
+  - Атрибуция берётся из `attribution` карты (или записи конфига); если её
+    нет — показывается стандартная строка OpenTopoMap/OSM.
+  - Импорт идёт в фоновом потоке с прогрессом и отменой; битые/пустые карты
+    отклоняются с понятной ошибкой; копирование учитывает WAL (SQLite
+    backup API).
+- **Скачивание (опционально):** перв-запуск мастер (страница приветствия с
+  выбором языка, затем список предопределённых регионов или
+  произвольный bbox через мини-карту, выбор источника тайлов; доступны
+  импорт MBTiles и «продолжить без карты»), потоковый
   downloader с rate-limit (≥ 200 мс между запросами), resume (чек-point в
   config), прогресс по файлу-мапе. Регион «город» ≈ 50–150 МБ (z 9–15).
   Загрузчик шлёт браузерный `User-Agent` (OpenTopoMap отдаёт анти-бот

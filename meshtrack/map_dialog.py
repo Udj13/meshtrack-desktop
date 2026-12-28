@@ -132,6 +132,16 @@ class MapManagerDialog(QDialog):
         new_region_btn.clicked.connect(self._download_new_region)
         buttons.addWidget(new_region_btn)
 
+        import_btn = QPushButton(_("Импортировать карту…"))
+        import_btn.setToolTip(_("Подключить заранее загруженный файл MBTiles"))
+        import_btn.clicked.connect(self._import_map_file)
+        buttons.addWidget(import_btn)
+
+        import_dir_btn = QPushButton(_("Импортировать папку тайлов…"))
+        import_dir_btn.setToolTip(_("Упаковать папку тайлов {z}/{x}/{y} в MBTiles"))
+        import_dir_btn.clicked.connect(self._import_tiles_dir)
+        buttons.addWidget(import_dir_btn)
+
         buttons.addStretch(1)
         close_btn = QPushButton(_("Закрыть"))
         close_btn.clicked.connect(self.accept)
@@ -232,7 +242,7 @@ class MapManagerDialog(QDialog):
         from .mapstore import MapStore
 
         try:
-            store = MapStore(entry.path)
+            store = MapStore(entry.path, read_only=True)
             report = store.verify()
             try:
                 zmin, zmax = store.get_minmax_zoom()
@@ -358,6 +368,25 @@ class MapManagerDialog(QDialog):
 
     def _download_new_region(self):
         self._run_wizard(MapEntry(map_id="", name="", path="", source="", status=""))
+
+    def _after_import(self, map_id: str | None):
+        if not map_id:
+            return
+        self._save_settings()
+        self._push_active_map(map_id)
+        self._refresh()
+
+    def _import_map_file(self):
+        from .map_import_ui import pick_mbtiles_and_import
+
+        map_id = pick_mbtiles_and_import(self._settings, self._maps_dir, parent=self)
+        self._after_import(map_id)
+
+    def _import_tiles_dir(self):
+        from .map_import_ui import pick_tiles_dir_and_import
+
+        map_id = pick_tiles_dir_and_import(self._settings, self._maps_dir, parent=self)
+        self._after_import(map_id)
 
     def _resume(self, entry: MapEntry):
         bbox = map_bbox(entry)

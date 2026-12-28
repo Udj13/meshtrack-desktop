@@ -102,8 +102,12 @@ TRANSPARENT_PNG = bytes(
     ]
 )
 
-# map://map_id/z/x/y.png
-_URL_RE = re.compile(r"^map://([-\w]+)/(\d+)/(\d+)/(\d+)\.png$")
+# map://map_id/z/x/y.(png|jpg|jpeg|webp) — расширение необязательно,
+# реальный MIME определяется по сигнатуре тайла.
+_URL_RE = re.compile(
+    r"^map://([-\w]+)/(\d+)/(\d+)/(\d+)(?:\.(?:png|jpe?g|webp))?$",
+    re.IGNORECASE,
+)
 
 
 def parse_map_url(url: str) -> tuple[str, int, int, int] | None:
@@ -149,7 +153,7 @@ class MapSchemeHandler(QWebEngineUrlSchemeHandler):
             return
 
         try:
-            store = MapStore(path)
+            store = MapStore(path, read_only=True)
             data = store.get(z, x, y)
         except Exception as exc:
             logger.exception("MapStore error for %s: %s", path, exc)
@@ -184,11 +188,13 @@ class MapSchemeHandler(QWebEngineUrlSchemeHandler):
             )
             self._reply(job, TRANSPARENT_PNG, b"image/png")
         else:
+            ctype = tile_content_type(data)
             logger.debug(
-                "Tile hit: %s z=%d x=%d y=%d (%d bytes)", map_id, z, x, y, len(data)
+                "Tile hit: %s z=%d x=%d y=%d (%d bytes, %s)",
+                map_id, z, x, y, len(data), ctype.decode("ascii"),
             )
-            # Content-Type по фактической сигнатуре (PNG или JPEG-тайлы Esri).
-            self._reply(job, data, tile_content_type(data))
+            # Content-Type по фактической сигнатуре (PNG/JPEG/WebP).
+            self._reply(job, data, ctype)
 
     def _reply(
         self, job: QWebEngineUrlRequestJob, data: bytes, content_type: bytes

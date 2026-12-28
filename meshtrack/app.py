@@ -918,6 +918,12 @@ class MainWindow(QMainWindow):
         download_action = map_menu.addAction(_("Загрузить новую карту…"))
         download_action.setStatusTip(_("Скачать дополнительный регион для офлайн-карт"))
         download_action.triggered.connect(self._on_download_map)
+        import_action = map_menu.addAction(_("Импортировать карту…"))
+        import_action.setStatusTip(_("Подключить заранее загруженный файл MBTiles"))
+        import_action.triggered.connect(self._on_import_map)
+        import_dir_action = map_menu.addAction(_("Импортировать папку тайлов…"))
+        import_dir_action.setStatusTip(_("Упаковать папку тайлов {z}/{x}/{y} в MBTiles"))
+        import_dir_action.triggered.connect(self._on_import_tiles_dir)
         manage_action = map_menu.addAction(_("Управление картами…"))
         manage_action.setStatusTip(_("Список карт, статусы, удаление, докачка"))
         manage_action.triggered.connect(self._open_map_manager)
@@ -1121,6 +1127,33 @@ class MainWindow(QMainWindow):
                 self.bridge.setActiveMapId(map_id)
             except Exception:
                 self.logger.exception("Ошибка сохранения настроек карты")
+
+    def _after_map_import(self, map_id: str | None):
+        if not map_id:
+            return
+        try:
+            self.settings.save()
+            self.logger.info("Импортирована карта: %s", map_id)
+            self._update_map_status()
+            self.bridge.setActiveMapId(map_id)
+        except Exception:
+            self.logger.exception("Ошибка после импорта карты")
+
+    def _on_import_map(self):
+        from .map_import_ui import pick_mbtiles_and_import
+
+        map_id = pick_mbtiles_and_import(
+            self.settings, self.data_dir / "maps", parent=self
+        )
+        self._after_map_import(map_id)
+
+    def _on_import_tiles_dir(self):
+        from .map_import_ui import pick_tiles_dir_and_import
+
+        map_id = pick_tiles_dir_and_import(
+            self.settings, self.data_dir / "maps", parent=self
+        )
+        self._after_map_import(map_id)
 
     def _open_map_manager(self):
         """Открывает диалог управления картами."""

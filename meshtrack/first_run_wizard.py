@@ -111,9 +111,16 @@ class WelcomePage(QWizardPage):
         self._intro = QLabel()
         self._intro.setWordWrap(True)
 
+        self._import_btn = QPushButton()
+        self._import_btn.clicked.connect(self._on_import_ready_map)
+        self._skip_btn = QPushButton()
+        self._skip_btn.clicked.connect(self._on_skip)
+
         layout = QVBoxLayout(self)
         layout.addLayout(lang_row)
         layout.addWidget(self._intro)
+        layout.addWidget(self._import_btn)
+        layout.addWidget(self._skip_btn)
         layout.addStretch()
         self.retranslate()
 
@@ -138,10 +145,34 @@ class WelcomePage(QWizardPage):
         self._lang_label.setText(_("Язык"))
         self._intro.setText(
             _(
-                "Выберите один из встроенных регионов или задайте собственную область. "
-                "Скачанные тайлы сохраняются локально и будут доступны без интернета."
+                "Можно скачать встроенный регион по сети, импортировать заранее "
+                "загруженную карту (MBTiles) или продолжить без карты — её можно "
+                "добавить позже в меню «Карта»."
             )
         )
+        self._import_btn.setText(_("У меня уже есть карта (MBTiles)…"))
+        self._skip_btn.setText(_("Продолжить без карты"))
+
+    def _on_import_ready_map(self):
+        wizard = self.wizard()
+        if not isinstance(wizard, FirstRunWizard):
+            return
+        from .map_import_ui import pick_mbtiles_and_import
+
+        map_id = pick_mbtiles_and_import(
+            wizard._settings, wizard._maps_dir, parent=self
+        )
+        if map_id:
+            wizard.map_id = map_id
+            wizard.dest_path = None
+            wizard.accept()
+
+    def _on_skip(self):
+        wizard = self.wizard()
+        if isinstance(wizard, FirstRunWizard):
+            wizard.map_id = None
+            wizard.dest_path = None
+            wizard.accept()
 
 
 class RegionPage(QWizardPage):

@@ -79,6 +79,10 @@ let offlineLayer = null;
 let currentMapMinZoom = 2;
 let currentMapMaxZoom = 18;
 
+// Атрибуция по умолчанию для скачанных карт OpenTopoMap/OSM.
+const DEFAULT_MAP_ATTRIBUTION =
+    '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors (ODbL), SRTM | © OpenTopoMap (CC-BY-SA)';
+
 function applyMapZoomLimits(minZoom, maxZoom) {
     currentMapMinZoom = minZoom;
     currentMapMaxZoom = maxZoom;
@@ -87,7 +91,7 @@ function applyMapZoomLimits(minZoom, maxZoom) {
     console.log("Map zoom limits:", minZoom, "-", maxZoom);
 }
 
-function setOfflineMapLayer(mapId, minZoom, maxZoom) {
+function setOfflineMapLayer(mapId, minZoom, maxZoom, attribution) {
     if (!mapId) {
         clearOfflineMapLayer();
         return;
@@ -98,7 +102,7 @@ function setOfflineMapLayer(mapId, minZoom, maxZoom) {
         map.removeLayer(offlineLayer);
     }
     offlineLayer = L.tileLayer(url, {
-        attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors (ODbL), SRTM | © OpenTopoMap (CC-BY-SA)',
+        attribution: attribution || DEFAULT_MAP_ATTRIBUTION,
         minZoom: minZoom,
         maxZoom: maxZoom,
         tileSize: 256
@@ -125,8 +129,17 @@ function loadMapWithZoom(mapId) {
         bridge.getMaxZoom(function(maxZoom) {
             minZoom = parseInt(minZoom) || 2;
             maxZoom = parseInt(maxZoom) || 18;
-            setOfflineMapLayer(mapId, minZoom, maxZoom);
-            reportMapView();
+            var applyLayer = function(attribution) {
+                setOfflineMapLayer(mapId, minZoom, maxZoom, attribution);
+                reportMapView();
+            };
+            if (bridge.getActiveMapAttribution) {
+                bridge.getActiveMapAttribution(function(attribution) {
+                    applyLayer(attribution);
+                });
+            } else {
+                applyLayer("");
+            }
         });
     });
 }
