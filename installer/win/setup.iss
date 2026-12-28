@@ -1,9 +1,13 @@
 ; MeshTrack Inno Setup script (Windows).
-; Собирает installer/win/output/MeshTrackSetup-0.4.3.exe из dist/MeshTrack.
+; Собирает installer/win/output/MeshTrackSetup-<версия>.exe из dist/MeshTrack.
+; Версия читается из meshtrack/VERSION (единый источник для приложения и сборки).
 ; Требования: сначала `pyinstaller installer\win\MeshTrack.spec`, затем Inno Setup 6.
 
 #define MyAppName "MeshTrack"
-#define MyAppVersion "0.4.3"
+#define VERSION_FILE AddBackslash(SourcePath) + "..\..\meshtrack\VERSION"
+#define VERSION_HANDLE FileOpen(VERSION_FILE)
+#define MyAppVersion Trim(FileRead(VERSION_HANDLE))
+#expr FileClose(VERSION_HANDLE)
 #define MyAppPublisher "MeshTrack"
 #define MyAppExeName "MeshTrack.exe"
 #define MyAppDir "..\..\dist\MeshTrack"

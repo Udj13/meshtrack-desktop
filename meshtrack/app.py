@@ -55,6 +55,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from . import __version__
 from .demo import DemoWorker, demo_base_point, seed_demo_history
 from .derivation import derive
 from .exporter import collect_tracks, export_csv, export_gpx
@@ -596,7 +597,7 @@ class SettingsDialog(QDialog):
 class MainWindow(QMainWindow):
     def __init__(self, debug: bool = False, demo: bool = False):
         super().__init__()
-        self.setWindowTitle("MeshTrack Desktop")
+        self.setWindowTitle(f"MeshTrack Desktop {__version__}")
         self.resize(1400, 850)
 
         self._demo = bool(demo)
@@ -927,6 +928,9 @@ class MainWindow(QMainWindow):
         manage_action = map_menu.addAction(_("Управление картами…"))
         manage_action.setStatusTip(_("Список карт, статусы, удаление, докачка"))
         manage_action.triggered.connect(self._open_map_manager)
+        show_map_action = map_menu.addAction(_("Показать активную карту"))
+        show_map_action.setStatusTip(_("Перейти к области активной карты"))
+        show_map_action.triggered.connect(self._on_show_active_map)
 
         data_menu = menu_bar.addMenu(_("Данные"))
         settings_action = QAction(_("Настройки…"), self)
@@ -966,8 +970,6 @@ class MainWindow(QMainWindow):
 
     def _show_about(self):
         """Диалог «О программе»."""
-        from . import __version__
-
         text = (
             "<h3>MeshTrack Desktop</h3>"
             f"{_('Версия {v}').format(v=__version__)}<br><br>"
@@ -1171,6 +1173,15 @@ class MainWindow(QMainWindow):
             self.bridge.setActiveMapId(map_id or "")
         except Exception:
             self.logger.exception("Ошибка смены активной карты")
+
+    def _on_show_active_map(self):
+        """Переходит к области активной карты (fitBounds по bbox)."""
+        if not self.bridge.getActiveMapId():
+            return
+        try:
+            self.bridge.showActiveMap()
+        except Exception:
+            self.logger.exception("Ошибка показа активной карты")
 
     def _on_filter_changed(self, index: int):
         self._apply_filter_range(index)

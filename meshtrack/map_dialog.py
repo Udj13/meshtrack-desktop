@@ -143,6 +143,10 @@ class MapManagerDialog(QDialog):
         buttons.addWidget(import_dir_btn)
 
         buttons.addStretch(1)
+        self._show_map_btn = QPushButton(_("Показать активную карту"))
+        self._show_map_btn.setToolTip(_("Перейти к области активной карты"))
+        self._show_map_btn.clicked.connect(self._show_active_map)
+        buttons.addWidget(self._show_map_btn)
         close_btn = QPushButton(_("Закрыть"))
         close_btn.clicked.connect(self.accept)
         buttons.addWidget(close_btn)
@@ -155,6 +159,9 @@ class MapManagerDialog(QDialog):
     def _refresh(self):
         self._entries = scan_maps(self._settings, self._maps_dir)
         active_id = self._settings.active_map_id
+        self._show_map_btn.setEnabled(
+            any(e.map_id == active_id and e.exists for e in self._entries)
+        )
         self.table.setRowCount(0)
         for entry in self._entries:
             row = self.table.rowCount()
@@ -387,6 +394,14 @@ class MapManagerDialog(QDialog):
 
         map_id = pick_tiles_dir_and_import(self._settings, self._maps_dir, parent=self)
         self._after_import(map_id)
+
+    def _show_active_map(self):
+        if self._bridge is not None:
+            try:
+                self._bridge.showActiveMap()
+            except Exception:
+                logger.exception("Ошибка показа активной карты")
+        self.accept()
 
     def _resume(self, entry: MapEntry):
         bbox = map_bbox(entry)

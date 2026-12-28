@@ -119,7 +119,28 @@ function clearOfflineMapLayer() {
     applyMapZoomLimits(2, 18);
 }
 
-function loadMapWithZoom(mapId) {
+function fitActiveMapBounds() {
+    // Центрируемся на bbox активной карты; подходящий зум подбирает
+    // Leaflet.fitBounds с учётом установленных minZoom/maxZoom слоя.
+    if (!bridge || !bridge.getActiveMapBounds) return;
+    bridge.getActiveMapBounds(function(boundsJson) {
+        if (!boundsJson) return;
+        let bounds;
+        try {
+            bounds = JSON.parse(boundsJson);
+        } catch (e) {
+            console.error("getActiveMapBounds parse error:", e);
+            return;
+        }
+        if (!Array.isArray(bounds) || bounds.length !== 2) return;
+        map.fitBounds(bounds, {
+            padding: [20, 20],
+            maxZoom: currentMapMaxZoom
+        });
+    });
+}
+
+function loadMapWithZoom(mapId, fitView) {
     if (!bridge) return;
     if (!mapId) {
         clearOfflineMapLayer();
@@ -131,6 +152,7 @@ function loadMapWithZoom(mapId) {
             maxZoom = parseInt(maxZoom) || 18;
             var applyLayer = function(attribution) {
                 setOfflineMapLayer(mapId, minZoom, maxZoom, attribution);
+                if (fitView) fitActiveMapBounds();
                 reportMapView();
             };
             if (bridge.getActiveMapAttribution) {
@@ -152,7 +174,6 @@ const trackLayers = {};
 const visibleTracks = new Set();
 const lastTrackReload = {};
 const lastPos = {};
-let firstPosition = true;
 
 // Как часто (мс) обновлять трек видимого трекера при поступлении новых точек.
 const TRACK_RELOAD_INTERVAL_MS = 5000;
@@ -282,12 +303,6 @@ function updateMarker(pos) {
         delete arrows[id];
     }
 
-    if (firstPosition && !stale) {
-        // Не прыгаем на устаревшую (восстановленную из истории) позицию:
-        // центрируемся по первым свежим данным.
-        map.setView([lat, lon], 13);
-        firstPosition = false;
-    }
 }
 
 function centerTracker(id) {
@@ -454,7 +469,7 @@ if (typeof qt !== "undefined") {
             if (bridge.getActiveMapId) {
                 bridge.getActiveMapId(function(mapId) {
                     console.log("Initial active map id:", mapId);
-                    loadMapWithZoom(mapId);
+                    loadMapWithZoom(mapId, true);
                 });
             } else {
                 console.warn("bridge.getActiveMapId not available");
@@ -475,7 +490,12 @@ if (typeof qt !== "undefined") {
             if (bridge.activeMapChanged) {
                 bridge.activeMapChanged.connect(function(mapId) {
                     console.log("Active map changed:", mapId);
-                    loadMapWithZoom(mapId);
+                    loadMapWithZoom(mapId, true);
+                });
+            }
+            if (bridge.activeMapViewRequested) {
+                bridge.activeMapViewRequested.connect(function() {
+                    fitActiveMapBounds();
                 });
             }
             console.log("bridge connected");

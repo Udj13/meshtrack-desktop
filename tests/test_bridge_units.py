@@ -38,6 +38,18 @@ class VoidSignalSpy(QObject):
         self.count += 1
 
 
+class StrSignalSpy(QObject):
+    received = Signal(str)
+
+    def __init__(self):
+        super().__init__()
+        self.values = []
+        self.received.connect(self._on_received)
+
+    def _on_received(self, value):
+        self.values.append(value)
+
+
 class TrackShownSpy(QObject):
     received = Signal(str, bool)
 
@@ -158,6 +170,12 @@ class FakeSettings:
     def default_map_id(self):
         return self._maps[0]["id"] if self._maps else None
 
+    def get_map(self, map_id):
+        for m in self._maps:
+            if m["id"] == map_id:
+                return dict(m)
+        return None
+
     def get_map_path(self, map_id):
         for m in self._maps:
             if m["id"] == map_id:
@@ -192,3 +210,73 @@ def test_get_min_max_zoom_from_mbtiles(tmp_path):
     bridge = WebBridge(settings=cfg)
     assert bridge.getMinZoom() == 10
     assert bridge.getMaxZoom() == 14
+
+
+def test_set_active_map_emits_only_on_change():
+    cfg = FakeSettings(
+        maps=[
+            {"id": "a", "path": "a.mbtiles"},
+            {"id": "b", "path": "b.mbtiles"},
+        ],
+        active="a",
+    )
+    bridge = WebBridge(settings=cfg)
+    spy = StrSignalSpy()
+    bridge.activeMapChanged.connect(spy.received)
+
+    bridge.setActiveMapId("a")
+    assert spy.values == []
+    bridge.setActiveMapId("b")
+    assert spy.values == ["b"]
+    assert cfg.active_map_id == "b"
+    bridge.setActiveMapId("b")
+    assert spy.values == ["b"]
+    bridge.setActiveMapId("")
+    assert spy.values == ["b", ""]
+
+
+def test_show_active_map_emits_request():
+    bridge = WebBridge()
+    spy = VoidSignalSpy()
+    bridge.activeMapViewRequested.connect(spy.received)
+
+    bridge.showActiveMap()
+    assert spy.count == 1
+
+
+def test_get_active_map_bounds_without_map():
+    assert WebBridge().getActiveMapBounds() == ""
+
+
+def test_get_active_map_bounds_from_mbtiles(tmp_path):
+    import json
+
+    from meshtrack.mapstore import MapStore
+
+    path = tmp_path / "test.mbtiles"
+    store = MapStore(path)
+    store.set_metadata("bbox", "53.0,55.0,44.0,47.0")
+
+    cfg = FakeSettings(maps=[{"id": "test", "path": str(path)}], active="test")
+    bridge = WebBridge(settings=cfg)
+    assert json.loads(bridge.getActiveMapBounds()) == [[53.0, 44.0], [55.0, 47.0]]
+
+
+def test_get_active_map_bounds_from_config_fallback(tmp_path):
+    import json
+
+    cfg = FakeSettings(
+        maps=[
+            {
+                "id": "missing",
+                "path": str(tmp_path / "missing.mbtiles"),
+                "south": 53.0,
+                "north": 55.0,
+                "west": 44.0,
+                "east": 47.0,
+            }
+        ],
+        active="missing",
+    )
+    bridge = WebBridge(settings=cfg)
+    assert json.loads(bridge.getActiveMapBounds()) == [[53.0, 44.0], [55.0, 47.0]]

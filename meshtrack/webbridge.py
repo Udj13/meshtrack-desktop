@@ -7,6 +7,8 @@ Python-сторона принимает позицию и испускает с
 """
 
 import json
+import math
+from pathlib import Path
 
 from PySide6.QtCore import QObject, Signal, Slot
 
@@ -21,6 +23,7 @@ class WebBridge(QObject):
     positionReceived = Signal(dict)
     historyCleared = Signal()
     activeMapChanged = Signal(str)
+    activeMapViewRequested = Signal()
     trackShown = Signal(str, bool)
     viewChanged = Signal(float, float, int)
 
@@ -28,6 +31,9 @@ class WebBridge(QObject):
         super().__init__(parent)
         self._repo = repo
         self._settings = settings
+        # Текущая карта на стороне JS: активную карту переключаем/центрируем
+        # только при реальной смене id, а не при каждом открытии менеджера.
+        self._current_map_id = self._resolve_active_map_id()
         # Последние известные позиции (восстановленные из истории при старте).
         # MainWindow заполняет их до загрузки страницы; JS забирает списком.
         self.restored_positions: list[dict] = []
@@ -64,25 +70,27 @@ class WebBridge(QObject):
             return "palette"
         return self._settings.track_color_mode
 
+    def _resolve_active_map_id(self) -> str:
+        """Id активной карты (active_map_id или первая карта по умолчанию)."""
+        if self._settings is None:
+            return ""
+        active = self._settings.active_map_id
+        if active is None:
+            active = self._settings.default_map_id()
+        return active or ""
+
     @Slot(result=str)
     def getActiveMapId(self) -> str:
         """Id активной карты для URL map://{id}/{z}/{x}/{y}.png.
 
         Пустая строка означает «активной карты нет» (слой очищается).
         """
-        if self._settings is None:
-            return ""
-        active = self._settings.active_map_id
-        if active is None:
-            return self._settings.default_map_id() or ""
-        return active
+        return self._resolve_active_map_id()
 
     @Slot(result=str)
     def getActiveMapAttribution(self) -> str:
         """Строка атрибуции активной карты (из конфига или метаданных MBTiles)."""
-        if self._settings is None:
-            return ""
-        map_id = self._settings.active_map_id or self._settings.default_map_id()
+        map_id = self._resolve_active_map_id()
         if not map_id:
             return ""
         record = self._settings.get_map(map_id) or {}
@@ -100,6 +108,75 @@ class WebBridge(QObject):
         except Exception:
             return ""
 
+    @staticmethod
+    def _parse_bbox(value) -> tuple[float, float, float, float] | None:
+        """Разбирает bbox MBTiles ('south,north,west,east') в кортеж."""
+        if not value:
+            return None
+        parts = [p.strip() for p in str(value).split(",")]
+        if len(parts) != 4:
+            return None
+        try:
+            south, north, west, east = (float(p) for p in parts)
+        except ValueError:
+            return None
+        if not all(math.isfinite(v) for v in (south, north, west, east)):
+            return None
+        if south >= north or west >= east:
+            return None
+        if south < -90.0 or north > 90.0 or west < -180.0 or east > 180.0:
+            return None
+        return south, north, west, east
+
+    def _active_map_bbox(self) -> tuple[float, float, float, float] | None:
+        """bbox активной карты: из MBTiles (или по тайлам), затем из конфига."""
+        map_id = self._resolve_active_map_id()
+        if not map_id:
+            return None
+        record = {}
+        get_map = getattr(self._settings, "get_map", None)
+        if callable(get_map):
+            try:
+                record = get_map(map_id) or {}
+            except Exception:
+                record = {}
+        path = self._settings.get_map_path(map_id)
+        if path and Path(path).is_file():
+            try:
+                from .mapstore import MapStore
+
+                store = MapStore(path, read_only=True)
+                if not store._invalid:
+                    bbox = self._parse_bbox(store.get_metadata("bbox"))
+                    if bbox is None:
+                        bbox = store.get_bbox_from_tiles()
+                    if bbox is not None:
+                        return bbox
+            except Exception:
+                pass
+        if record:
+            try:
+                south = float(record["south"])
+                north = float(record["north"])
+                west = float(record["west"])
+                east = float(record["east"])
+                return self._parse_bbox(f"{south},{north},{west},{east}")
+            except (KeyError, TypeError, ValueError):
+                return None
+        return None
+
+    @Slot(result=str)
+    def getActiveMapBounds(self) -> str:
+        """bbox активной карты как JSON [[south, west], [north, east]].
+
+        Пустая строка — границ нет (JS оставляет текущий вид).
+        """
+        bbox = self._active_map_bbox()
+        if bbox is None:
+            return ""
+        south, north, west, east = bbox
+        return json.dumps([[south, west], [north, east]])
+
     @Slot(result=str)
     def getRestoredPositions(self) -> str:
         """Возвращает восстановленные из истории позиции трекеров (JSON).
@@ -111,10 +188,19 @@ class WebBridge(QObject):
 
     @Slot(str)
     def setActiveMapId(self, map_id: str):
-        """Устанавливает активную карту и уведомляет JS."""
+        """Устанавливает активную карту и уведомляет JS при её смене."""
+        map_id = map_id or ""
         if self._settings is not None:
             self._settings.active_map_id = map_id
-        self.activeMapChanged.emit(map_id)
+        previous = self._current_map_id
+        self._current_map_id = map_id
+        if map_id != previous:
+            self.activeMapChanged.emit(map_id)
+
+    @Slot()
+    def showActiveMap(self):
+        """Просит JS перейти к области (bbox) активной карты."""
+        self.activeMapViewRequested.emit()
 
     @Slot(float, float, int)
     def reportView(self, lat: float, lon: float, zoom: int):
@@ -136,11 +222,7 @@ class WebBridge(QObject):
         return self._map_zoom_range()[1]
 
     def _map_zoom_range(self) -> tuple[int, int]:
-        if self._settings is None:
-            return 9, 15
-        map_id = self._settings.active_map_id
-        if map_id is None:
-            map_id = self._settings.default_map_id()
+        map_id = self._resolve_active_map_id()
         if not map_id:
             return 9, 15
         path = self._settings.get_map_path(map_id)
